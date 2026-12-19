@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "contexte": "Inscription à l'accueil de loisirs d'une commune (données synthétiques)",
+  "seuil_confiance": 0.7,
+  "champs_obligatoires": {
+    "nom_enfant": "Nom de famille de l'enfant",
+    "prenom_enfant": "Prénom de l'enfant",
+    "date_naissance": "Date de naissance de l'enfant",
+    "nom_responsable": "Nom du responsable légal",
+    "adresse": "Adresse postale du foyer",
+    "email_responsable": "Adresse e-mail du responsable",
+    "telephone_responsable": "Numéro de téléphone du responsable"
+  },
+  "pieces_obligatoires": {
+    "justificatif_domicile": "Justificatif de domicile de moins de 3 mois (facture d'énergie, quittance de loyer, etc.)",
+    "attestation_assurance": "Attestation d'assurance responsabilité civile ou extrascolaire en cours de validité",
+    "carnet_vaccination": "Copie des pages vaccinations du carnet de santé",
+    "avis_quotient_familial": "Attestation de quotient familial (CAF) de l'année en cours"
+  }
+}

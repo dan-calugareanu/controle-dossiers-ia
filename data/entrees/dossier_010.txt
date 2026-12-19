@@ -1,0 +1,16 @@
+DOSSIER D'INSCRIPTION - ACCUEIL DE LOISIRS
+Date de dépôt : 19/11/2026
+
+Nom de l'enfant : Michel
+Prénom de l'enfant : Hugo
+Date de naissance : 12/04/2031
+Nom du responsable : Thomas Michel
+Adresse : 18 rue Pasteur, 94000 Créteil
+E-mail : thomas.michel@example.org
+Téléphone : 06 39 98 62 59
+
+Pièces jointes :
+- Facture d'électricité d'octobre 2026
+- Attestation d'assurance extrascolaire (MAIF), valable jusqu'en 2027
+- Copie du carnet de vaccination (pages vaccins)
+- Attestation CAF avec quotient familial 2026

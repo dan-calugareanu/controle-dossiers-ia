@@ -1,0 +1,505 @@
+{
+  "name": "Contrôle de dossiers par IA",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "52d29b5f-3e3b-5535-ad71-0bdaf4fc5016",
+      "name": "Lancer le contrôle",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/files/config/regles.json",
+        "options": {}
+      },
+      "id": "057fa088-b440-5263-9a19-f68d7d3f8931",
+      "name": "Lire les règles",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nœud Code \"Charger les règles\" (mode : exécuter une fois pour tous les éléments)\n// Lit le fichier config/regles.json récupéré par le nœud précédent (binaire \"data\").\nconst buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst regles = JSON.parse(buffer.toString('utf8'));\nreturn [{ json: { regles } }];\n"
+      },
+      "id": "37557c22-21c9-5314-bca3-7108e1d48e58",
+      "name": "Charger les règles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fileSelector": "/files/data/entrees/*.txt",
+        "options": {}
+      },
+      "id": "8c200283-32cb-501f-8252-44272e6994d0",
+      "name": "Lire les dossiers",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nœud Code \"Pseudonymiser\" (mode : exécuter une fois pour tous les éléments)\n// Lit chaque dossier, masque e-mails / IBAN / n° de sécu / téléphones avant tout appel à l'API.\n// Mêmes motifs que ia_dossiers/anonymiser.py. Les noms écrits en texte libre ne sont PAS masqués\n// (voir docs/rgpd.md).\nconst MOTIFS = [\n  ['EMAIL', /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g],\n  ['IBAN', /\\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\\b/g],\n  ['NIR', /(?<![0-9])[12] ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[0-9]{3} ?[0-9]{3}(?: ?[0-9]{2})?(?![0-9])/g],\n  ['TEL', /(?<![0-9])(?:(?:\\+33|0033)[ .-]?[1-9]|0[1-9])(?:[ .-]?[0-9]{2}){4}(?![0-9])/g],\n];\n\nfunction pseudonymiser(texte) {\n  const correspondances = {};\n  let resultat = texte;\n  for (const [type, motif] of MOTIFS) {\n    const deja = {};\n    let n = 0;\n    resultat = resultat.replace(motif, (valeur) => {\n      if (!(valeur in deja)) {\n        n += 1;\n        deja[valeur] = `[${type}_${n}]`;\n        correspondances[deja[valeur]] = valeur;\n      }\n      return deja[valeur];\n    });\n  }\n  return { texte: resultat, correspondances };\n}\n\nconst items = $input.all();\nconst sorties = [];\nfor (let i = 0; i < items.length; i++) {\n  const buffer = await this.helpers.getBinaryDataBuffer(i, 'data');\n  const { texte, correspondances } = pseudonymiser(buffer.toString('utf8'));\n  const jetonEmail = Object.keys(correspondances).find((t) => t.startsWith('[EMAIL_'));\n  sorties.push({\n    json: {\n      dossier: items[i].binary.data.fileName.replace(/\\.[^.]+$/, ''),\n      texte_pseudonymise: texte,\n      // L'adresse e-mail reste dans n8n : elle sert à envoyer la relance, elle ne part pas vers l'API.\n      contact_email: jetonEmail ? correspondances[jetonEmail] : null,\n    },\n    pairedItem: { item: i },\n  });\n}\nreturn sorties;\n"
+      },
+      "id": "335b138d-25dd-5175-86af-c077c664b095",
+      "name": "Pseudonymiser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nœud Code \"Préparer la requête\" (mode : exécuter une fois pour tous les éléments)\n// Construit le corps de la requête pour l'API Claude. Le prompt vient de prompts/extraction_v1.txt\n// (injecté par workflows/construire_workflow.py) ; les champs et pièces viennent de config/regles.json.\nconst MODELE = 'claude-sonnet-5-5'; // modèle moins cher : 'claude-haiku-5-5'\nconst PROMPT = \"Tu es un assistant qui aide un service municipal à vérifier qu'un dossier d'inscription à l'accueil de loisirs est complet. Tu ne décides jamais d'accepter ou de refuser un dossier : tu relèves seulement ce qui figure ou non dans le texte.\\n\\nLe texte a été pseudonymisé : les adresses e-mail, numéros de téléphone, IBAN et numéros de sécurité sociale sont remplacés par des jetons comme [EMAIL_1] ou [TEL_1]. Un jeton signifie que l'information est présente. La date de dépôt du dossier figure dans le texte : sers-t'en pour juger l'ancienneté d'une pièce.\\n\\nInformations à repérer (statut \\\"present\\\", \\\"absent\\\" ou \\\"illisible\\\") :\\n{{CHAMPS}}\\n\\nPièces justificatives attendues (code : description) :\\n{{PIECES}}\\n\\nConsignes :\\n- Une pièce est fournie seulement si le dossier indique clairement qu'elle est jointe ou remise. Une pièce annoncée comme \\\"à venir\\\", \\\"manquante\\\" ou \\\"je n'ai pas pu\\\" n'est pas fournie.\\n- Si une pièce est fournie mais expirée ou trop ancienne d'après sa description, ajoute une anomalie de type \\\"expiree\\\" avec le code de la pièce. Si elle est illisible, type \\\"illisible\\\".\\n- Signale dans les anomalies les incohérences (date impossible, plusieurs enfants dans un seul dossier, informations contradictoires) avec le type \\\"incoherence\\\" et piece null. Tout autre point étrange : type \\\"autre\\\".\\n- N'écris aucune donnée personnelle dans \\\"detail\\\" (ni nom, ni date de naissance, ni adresse).\\n- \\\"confiance\\\" est un nombre entre 0 et 1. Baisse-le si le texte est ambigu.\\n- Réponds uniquement avec un objet JSON, sans texte autour, de cette forme :\\n\\n{\\\"champs\\\": {\\\"<code>\\\": \\\"present\\\" | \\\"absent\\\" | \\\"illisible\\\"}, \\\"pieces_fournies\\\": [\\\"<code>\\\"], \\\"anomalies\\\": [{\\\"piece\\\": \\\"<code ou null>\\\", \\\"type\\\": \\\"expiree\\\" | \\\"illisible\\\" | \\\"incoherence\\\" | \\\"autre\\\", \\\"detail\\\": \\\"<texte court>\\\"}], \\\"confiance\\\": 0.0}\\n\";\n\nconst regles = $('Charger les règles').first().json.regles;\nconst lignes = (obj) => Object.entries(obj).map(([code, desc]) => `- ${code} : ${desc}`).join('\\n');\nconst systeme = PROMPT\n  .replace('{{CHAMPS}}', () => lignes(regles.champs_obligatoires))\n  .replace('{{PIECES}}', () => lignes(regles.pieces_obligatoires));\n\nreturn $input.all().map((item, i) => ({\n  json: {\n    ...item.json,\n    requete_api: {\n      model: MODELE,\n      max_tokens: 1000,\n      system: systeme,\n      messages: [{ role: 'user', content: item.json.texte_pseudonymise }],\n    },\n  },\n  pairedItem: { item: i },\n}));\n"
+      },
+      "id": "d378c65a-adce-55eb-a41e-2540450a3769",
+      "name": "Préparer la requête",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requete_api) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "2d8d0304-5299-552e-a703-16256acc4af0",
+      "name": "Appel API Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "A_REMPLACER",
+          "name": "Anthropic API key"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Nœud Code \"Analyser la réponse\" (mode : exécuter une fois pour tous les éléments)\n// Le modèle relève ce qui est présent ; la décision est prise ici, par des règles lisibles.\n// Même logique que ia_dossiers/verification.py.\nconst regles = $('Charger les règles').first().json.regles;\nconst STATUTS = ['present', 'absent', 'illisible'];\nconst TYPES_ANOMALIE = ['expiree', 'illisible', 'incoherence', 'autre'];\n\nfunction extraireJson(texte) {\n  const t = texte.trim();\n  const debut = t.indexOf('{');\n  const fin = t.lastIndexOf('}');\n  if (debut === -1 || fin <= debut) throw new Error('aucun objet JSON dans la réponse');\n  try {\n    return JSON.parse(t.slice(debut, fin + 1));\n  } catch (e) {\n    throw new Error('JSON invalide : ' + e.message);\n  }\n}\n\nfunction valider(ext) {\n  if (ext === null || typeof ext !== 'object' || Array.isArray(ext)) throw new Error(\"la réponse n'est pas un objet JSON\");\n  const champs = ext.champs;\n  if (champs === null || typeof champs !== 'object' || Array.isArray(champs)) throw new Error(\"clé 'champs' absente\");\n  for (const code of Object.keys(regles.champs_obligatoires)) {\n    if (!STATUTS.includes(champs[code])) throw new Error(`statut invalide pour '${code}'`);\n  }\n  if (!Array.isArray(ext.pieces_fournies)) throw new Error(\"clé 'pieces_fournies' absente\");\n  const conf = ext.confiance;\n  if (typeof conf !== 'number' || !(conf >= 0 && conf <= 1)) throw new Error(\"'confiance' doit être un nombre entre 0 et 1\");\n  const anomalies = ext.anomalies === undefined ? [] : ext.anomalies;\n  if (!Array.isArray(anomalies)) throw new Error(\"'anomalies' doit être une liste\");\n  return {\n    champs,\n    pieces_fournies: ext.pieces_fournies.filter((p) => typeof p === 'string'),\n    anomalies: anomalies\n      .filter((a) => a !== null && typeof a === 'object' && !Array.isArray(a))\n      .map((a) => ({\n        piece: typeof a.piece === 'string' ? a.piece : null,\n        type: TYPES_ANOMALIE.includes(a.type) ? a.type : 'autre',\n        detail: String(a.detail === undefined ? '' : a.detail).slice(0, 200),\n      })),\n    confiance: conf,\n  };\n}\n\nfunction messageRelance(champsM, piecesM, piecesI) {\n  const lignes = [\n    ...champsM.map((c) => `- Information manquante ou illisible : ${regles.champs_obligatoires[c]}`),\n    ...piecesM.map((p) => `- Pièce manquante : ${regles.pieces_obligatoires[p]}`),\n    ...piecesI.map((p) => `- Pièce à remplacer (expirée ou illisible) : ${regles.pieces_obligatoires[p]}`),\n  ];\n  return (\n    \"Bonjour,\\n\\nNous avons examiné votre dossier d'inscription à l'accueil de loisirs. \" +\n    'Pour pouvoir le traiter, il nous faut encore :\\n\\n' +\n    lignes.join('\\n') +\n    '\\n\\nMerci de nous répondre en joignant ces éléments.\\n\\n' +\n    'Cordialement,\\nLe service Enfance\\n\\n' +\n    'Ce message a été préparé automatiquement. Votre dossier sera examiné par un agent.'\n  );\n}\n\nfunction verifier(extraction, dossier, contactEmail) {\n  const ext = valider(extraction);\n  const champsManquants = Object.keys(regles.champs_obligatoires).filter((c) => ext.champs[c] !== 'present');\n  const piecesObl = Object.keys(regles.pieces_obligatoires);\n  const piecesManquantes = piecesObl.filter((p) => !ext.pieces_fournies.includes(p));\n  const invalides = new Set(\n    ext.anomalies.filter((a) => ['expiree', 'illisible'].includes(a.type) && a.piece).map((a) => a.piece)\n  );\n  const piecesInvalides = piecesObl.filter((p) => ext.pieces_fournies.includes(p) && invalides.has(p));\n\n  const raisons = [];\n  if (ext.confiance < regles.seuil_confiance) raisons.push(`confiance faible (${ext.confiance.toFixed(2)})`);\n  for (const a of ext.anomalies) {\n    if (['incoherence', 'autre'].includes(a.type)) {\n      raisons.push(a.detail ? `anomalie (${a.type}) : ${a.detail}` : `anomalie (${a.type})`);\n    }\n  }\n\n  const manque = champsManquants.length > 0 || piecesManquantes.length > 0 || piecesInvalides.length > 0;\n  let decision;\n  if (raisons.length > 0) {\n    decision = 'a_verifier';\n  } else if (manque) {\n    if (contactEmail) {\n      decision = 'incomplet';\n    } else {\n      decision = 'a_verifier';\n      raisons.push(\"aucune adresse e-mail trouvée pour envoyer la relance\");\n    }\n  } else {\n    decision = 'complet';\n  }\n\n  return {\n    dossier,\n    decision,\n    champs_manquants: champsManquants,\n    pieces_manquantes: piecesManquantes,\n    pieces_invalides: piecesInvalides,\n    anomalies: ext.anomalies,\n    confiance: ext.confiance,\n    raisons,\n    message_relance: decision === 'incomplet' ? messageRelance(champsManquants, piecesManquantes, piecesInvalides) : null,\n    message_agent:\n      decision === 'a_verifier'\n        ? `Dossier ${dossier} : vérification humaine nécessaire.\\nRaisons :\\n` + raisons.map((r) => `- ${r}`).join('\\n')\n        : null,\n  };\n}\n\nconst items = $input.all();\nconst sorties = [];\nfor (let i = 0; i < items.length; i++) {\n  const contexte = $('Préparer la requête').itemMatching(i).json;\n  const base = { modele: contexte.requete_api.model, date: new Date().toISOString() };\n  let resultat;\n  try {\n    const texte = (items[i].json.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');\n    resultat = verifier(extraireJson(texte), contexte.dossier, contexte.contact_email);\n  } catch (e) {\n    resultat = {\n      dossier: contexte.dossier,\n      decision: 'erreur',\n      erreur: String(e.message),\n      message_agent: `Dossier ${contexte.dossier} : la réponse du modèle n'a pas pu être exploitée (${e.message}).`,\n    };\n  }\n  sorties.push({ json: { ...resultat, ...base }, pairedItem: { item: i } });\n}\nreturn sorties;\n"
+      },
+      "id": "47f56a99-596f-5dd9-b84c-626c90f101d5",
+      "name": "Analyser la réponse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "eb46fa41-1bdb-5ab3-ae55-5045523772ab",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "incomplet",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "incomplet"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6610b7c7-00fc-53ab-9f6e-e2cb86eadecf",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "a_verifier",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "a_verifier"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "06757fcb-4f71-5106-81bf-331ca69a6c6d",
+                    "leftValue": "={{ $json.decision }}",
+                    "rightValue": "erreur",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "erreur"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0b4062f2-6301-5ca3-a96f-0f4a6e4be7c2",
+      "name": "Aiguillage",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1760,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "dossiers@example.org",
+        "toEmail": "={{ $('Pseudonymiser').item.json.contact_email }}",
+        "subject": "Votre dossier d'inscription est incomplet",
+        "emailFormat": "text",
+        "text": "={{ $json.message_relance }}",
+        "options": {}
+      },
+      "id": "11f047a9-d362-5dbb-ab3f-a3ddfc9d15bc",
+      "name": "Relance au responsable",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        0
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "A_REMPLACER",
+          "name": "SMTP Mailpit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "dossiers@example.org",
+        "toEmail": "agent@example.org",
+        "subject": "={{ 'Dossier ' + $json.dossier + ' : vérification nécessaire' }}",
+        "emailFormat": "text",
+        "text": "={{ $json.message_agent }}",
+        "options": {}
+      },
+      "id": "1d650110-7291-5f74-805d-2a953050eb18",
+      "name": "Signaler à un agent",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        200
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "A_REMPLACER",
+          "name": "SMTP Mailpit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "dossiers@example.org",
+        "toEmail": "agent@example.org",
+        "subject": "Contrôle de dossiers : erreur lors de l'appel à l'API",
+        "emailFormat": "text",
+        "text": "={{ 'Le dossier ' + ($('Pseudonymiser').item.json.dossier || 'inconnu') + ' n a pas pu être analysé : ' + JSON.stringify($json.error || $json) }}",
+        "options": {}
+      },
+      "id": "62c0cdb3-b011-5dec-9bad-34383d3624cd",
+      "name": "Alerte erreur API",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        480
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "A_REMPLACER",
+          "name": "SMTP Mailpit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "options": {
+          "fileName": "={{ $json.dossier }}.json",
+          "format": true
+        }
+      },
+      "id": "7b06e7cc-89ae-54ec-8190-fd14048ce53c",
+      "name": "Préparer le rapport",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/files/data/sorties/{{ $binary.data.fileName }}",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "81d0435f-7292-5c38-afb3-c1815f7d70bf",
+      "name": "Écrire le rapport",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Contrôle de dossiers par IA\n1. Créer le credential **Header Auth** « Anthropic API key » (Name : x-api-key, Value : votre clé)\n2. Créer le credential **SMTP** « SMTP Mailpit » (host : mailpit, port : 1025, SSL désactivé)\n3. Ouvrir chaque nœud signalé en rouge et choisir le credential\n4. Exécuter : les rapports arrivent dans data/sorties/, les mails dans http://localhost:8025",
+        "height": 260,
+        "width": 560
+      },
+      "id": "d70d3e16-c6c6-505b-a20a-c2f55405cb47",
+      "name": "Note : mise en route",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "**Le modèle ne décide pas.** Il relève ce qui est présent dans le dossier ; la décision (complet / incomplet / à vérifier) est prise dans « Analyser la réponse » par des règles lisibles.\n\nLes e-mails, téléphones, IBAN et n° de sécu sont masqués avant l'appel à l'API.",
+        "height": 180,
+        "width": 420
+      },
+      "id": "b999cfe5-ea07-5b65-8b99-64d80f05de4e",
+      "name": "Note : principe",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        880,
+        520
+      ]
+    }
+  ],
+  "connections": {
+    "Lancer le contrôle": {
+      "main": [
+        [
+          {
+            "node": "Lire les règles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire les règles": {
+      "main": [
+        [
+          {
+            "node": "Charger les règles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Charger les règles": {
+      "main": [
+        [
+          {
+            "node": "Lire les dossiers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire les dossiers": {
+      "main": [
+        [
+          {
+            "node": "Pseudonymiser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pseudonymiser": {
+      "main": [
+        [
+          {
+            "node": "Préparer la requête",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer la requête": {
+      "main": [
+        [
+          {
+            "node": "Appel API Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Appel API Claude": {
+      "main": [
+        [
+          {
+            "node": "Analyser la réponse",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alerte erreur API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyser la réponse": {
+      "main": [
+        [
+          {
+            "node": "Aiguillage",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Préparer le rapport",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aiguillage": {
+      "main": [
+        [
+          {
+            "node": "Relance au responsable",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Signaler à un agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Signaler à un agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer le rapport": {
+      "main": [
+        [
+          {
+            "node": "Écrire le rapport",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

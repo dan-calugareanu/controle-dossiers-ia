@@ -1,0 +1,16 @@
+DOSSIER D'INSCRIPTION - ACCUEIL DE LOISIRS
+Date de dépôt : 17/11/2026
+
+Nom de l'enfant : Blanc
+Prénom de l'enfant : Adam
+Date de naissance : 26/11/2018
+Nom du responsable : Marion Blanc
+Adresse : 34 rue Pasteur, 78000 Versailles
+E-mail : marion.blanc@example.org
+Téléphone : 06 39 98 61 51
+
+Pièces jointes :
+- Quittance de loyer de mars 2025
+- Attestation d'assurance extrascolaire (MAIF), valable jusqu'en 2027
+- Copie du carnet de vaccination (pages vaccins)
+- Attestation CAF avec quotient familial 2026

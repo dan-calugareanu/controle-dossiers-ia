@@ -1,0 +1,9 @@
+{
+  "decision": "incomplet",
+  "champs_manquants": [],
+  "pieces_manquantes": [
+    "carnet_vaccination",
+    "avis_quotient_familial"
+  ],
+  "pieces_invalides": []
+}

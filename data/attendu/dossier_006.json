@@ -1,0 +1,8 @@
+{
+  "decision": "incomplet",
+  "champs_manquants": [
+    "adresse"
+  ],
+  "pieces_manquantes": [],
+  "pieces_invalides": []
+}

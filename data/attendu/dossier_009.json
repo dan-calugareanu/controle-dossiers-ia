@@ -1,0 +1,12 @@
+{
+  "decision": "incomplet",
+  "champs_manquants": [
+    "telephone_responsable"
+  ],
+  "pieces_manquantes": [
+    "justificatif_domicile",
+    "carnet_vaccination",
+    "avis_quotient_familial"
+  ],
+  "pieces_invalides": []
+}

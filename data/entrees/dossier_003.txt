@@ -1,0 +1,17 @@
+DOSSIER D'INSCRIPTION - ACCUEIL DE LOISIRS
+Date de dépôt : 12/11/2026
+
+Nom de l'enfant : Faure
+Prénom de l'enfant : Tom
+Date de naissance : 26/10/2018
+Nom du responsable : Nicolas Faure
+Adresse : 58 chemin des Écoliers, 94000 Créteil
+E-mail : nicolas.faure@example.org
+Téléphone : 06 39 98 50 67
+RIB pour le prélèvement : FR76 3000 6000 0112 3456 7890 189
+
+Pièces jointes :
+- Facture d'électricité d'octobre 2026
+- Attestation d'assurance extrascolaire (MAIF), valable jusqu'en 2027
+- Copie du carnet de vaccination (pages vaccins)
+- Attestation CAF avec quotient familial 2026
